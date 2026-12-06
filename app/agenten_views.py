@@ -486,14 +486,15 @@ def _ziel():
 def entscheiden(fid):
     c = db()
     f = request.form
-    aktion = f.get("aktion", "")
+    aktion = f.get("aktion") or ("option" if f.get("option") else "")
     try:
         if aktion == "spaeter":
             agenten.spaeter(c, me(), fid)
             return _fertig("Auf morgen früh gelegt.", _ziel())
         if aktion == "ablehnen":
             agenten.entscheiden(c, me(), fid, False, grund=f.get("grund", ""))
-            return _fertig("Abgelehnt. Der Agent sieht es beim nächsten Lauf.", _ziel())
+            return _fertig("Abgelehnt. Der Agent sieht es" + (" mit deinem Kommentar" if f.get("grund", "").strip()
+                           else "") + " beim nächsten Lauf.", _ziel())
         if aktion in ("freigeben", "option"):
             text = f.get("text") if "text" in f else None
             betreff = f.get("betreff") if "betreff" in f else None
@@ -538,7 +539,7 @@ def buendel():
                 v = json.loads(f["vorschlag"] or "{}") if f else {}
                 option = request.form.get(f"option_{fid}") or v.get("empfehlung") or (
                     v["optionen"][0]["key"] if len(v.get("optionen") or []) == 1 else None)
-                erg = agenten.entscheiden(c, me(), fid, True, option=option)
+                erg = agenten.entscheiden(c, me(), fid, True, option=option, grund=request.form.get("grund", ""))
                 if erg.get("status") == "fehler":
                     fehler.append(erg.get("text"))
                     continue
