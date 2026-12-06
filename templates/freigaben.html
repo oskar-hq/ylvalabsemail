@@ -9,7 +9,7 @@
   <header class="os-head">
     <span class="os-eyebrow">{{ "Alle Freigaben" if alle else "Meine Freigaben" }}</span>
     <h1 class="os-title-l">{% if n %}{{ n }} {{ 'wartet' if n == 1 else 'warten' }} auf {{ 'Freigabe' if alle else 'dich' }}{% else %}Nichts offen{% endif %}</h1>
-    <p class="os-sub os-lead">Alles, was ohne Freigabe nicht passiert, an einer Stelle. Ablehnen geht nur mit Grund, damit das Team daraus lernt.</p>
+    <p class="os-sub os-lead">Alles, was ohne Freigabe nicht passiert, an einer Stelle. Ablehnen geht nur mit Grund, damit das Team daraus lernt. Zu jeder Freigabe kannst du einen Kommentar schreiben, z. B. „erst in 10 Tagen“; die Agents richten sich danach.</p>
   </header>
   {% if darf_alle %}<div class="os-chips">
     <a href="{{ url_for('freigaben.zentrale') }}" class="{{ 'on' if not alle }}" aria-current="{{ 'page' if not alle else 'false' }}">Wartet auf mich</a>
@@ -47,6 +47,7 @@
             <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ hier }}"><input type="hidden" name="ok" value="1">
             <button class="os-btn small ink">{{ f.ja }}</button></form>
           {% if f.nein %}<button type="button" class="os-btn small quiet" data-sheet="sheet-nein-{{ f.art }}-{{ f.oid }}">{{ f.nein }}</button>{% endif %}
+          <button type="button" class="os-link" data-sheet="sheet-ja-{{ f.art }}-{{ f.oid }}">Mit Kommentar</button>
           {% if f.frist %}<form method="post" action="{{ url_for('freigaben.stoppen', fid=f.oid) }}" data-os-fetch="reload">
             <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="os-link danger">Stoppen</button></form>{% endif %}
           {% else %}<a class="os-btn small quiet" href="{{ f.url }}">Ansehen</a>{% endif %}
@@ -72,6 +73,23 @@
       <div class="os-sheet-foot">
         <button type="button" class="os-back" data-sheet-close aria-label="Schließen">{{ i('back') }}</button>
         <button type="submit" class="os-btn"><span>{{ f.nein }}</span>{{ i('check') }}</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+{% endfor %}{% endfor %}
+{% for liste in gruppen.values() %}{% for f in liste if f.darf and not f.nur_link %}
+<dialog class="os-sheet" id="sheet-ja-{{ f.art }}-{{ f.oid }}" aria-label="{{ f.ja }} mit Kommentar: {{ f.titel }}">
+  <div class="os-sheet-grab" aria-hidden="true"></div>
+  <div class="os-sheet-body">
+    <form method="post" action="{{ url_for('freigaben.entscheiden', art=f.art, oid=f.oid) }}" data-os-fetch="reload" data-os-require="textarea">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ hier }}"><input type="hidden" name="ok" value="1">
+      <span class="os-eyebrow">{{ f.eyebrow }} · {{ f.titel }}</span>
+      <textarea class="os-ask" name="grund" rows="3" maxlength="500" placeholder="Kommentar, z. B. „Erst nächste Woche“" required></textarea>
+      <p class="os-caption">Wird mit der Freigabe gespeichert; wer angefragt hat, bekommt ihn als Meldung.</p>
+      <div class="os-sheet-foot">
+        <button type="button" class="os-back" data-sheet-close aria-label="Schließen">{{ i('back') }}</button>
+        <button type="submit" class="os-btn"><span>{{ f.ja }}</span>{{ i('check') }}</button>
       </div>
     </form>
   </div>

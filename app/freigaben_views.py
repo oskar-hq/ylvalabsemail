@@ -73,7 +73,9 @@ def entscheiden(art, oid):
         freigaben.entscheiden(db(), me(), art, oid, ok, request.form.get("grund", ""))
     except FEHLER as exc:
         return _fertig(str(exc), ziel, ok=False)
-    return _fertig("Freigegeben." if ok else "Abgelehnt, der Grund ist vermerkt.", ziel)
+    kommentar = (request.form.get("grund") or "").strip()
+    return _fertig(("Freigegeben, Kommentar vermerkt." if kommentar else "Freigegeben.") if ok
+                   else "Abgelehnt, der Grund ist vermerkt.", ziel)
 
 
 @bp.post("/freigaben/<int:fid>/stoppen")

@@ -3652,3 +3652,100 @@ class AufraeumenWebTest(WebBasis):
         self.addCleanup(lambda: (c.execute("DELETE FROM leads WHERE id=?", (neu,)), c.commit()))
         from app import main
         self.assertTrue(list(main.SETTINGS["DATA_DIR"].glob("vor-aufraeumen-*.tar.gz")))
+
+
+class FreigabeKommentarTest(unittest.TestCase):
+    """Kommentar zu jeder Freigabe (06.12.2026): beim Ja und beim Nein. Der Agent sieht ihn in freigaben_status und
+    unter kommentare_beachten, bis er ihn mit freigabe_erledigt_melden abhakt."""
+
+    def setUp(self):
+        self.c = frische_db()
+        self.postfach = PostfachMock(self)
+
+    def test_ja_mit_kommentar_bleibt_bis_umgesetzt(self):
+        from app import agenten, mcp_server
+        c = self.c
+        lid = lead_anlegen(c, "Agentur Ost", stage="antwort", owner="oskar", email="hi@ost.de", replied_at=HEUTE)
+        eid = agenten.entwurf_anlegen(c, "agent:outreach", "mail", "Gern, wir melden uns.", lead_id=lid, betreff="Re")
+        fid = agenten.anfragen(c, "outreach", "mail", "Antwort Agentur Ost", "Kurze Antwort.", entwurf_id=eid)["freigabe_ids"][0]
+        erg = agenten.entscheiden(c, "oskar", fid, True, grund="Erst in 5 Tagen antworten")
+        self.assertEqual(erg["status"], "bitte_ausfuehren")
+        self.assertIn("Kommentar", erg["text"])
+        st = agenten.status_fuer_agent(c, "outreach")
+        eintrag = next(x for x in st["entschieden"] if x["freigabe_id"] == fid)
+        self.assertEqual(eintrag["kommentar"], "Erst in 5 Tagen antworten")
+        self.assertIn("Kommentar", eintrag["hinweis"])
+        # beim nächsten Aufruf ist es nicht mehr „neu“, der Kommentar bleibt aber stehen
+        st = agenten.status_fuer_agent(c, "outreach")
+        self.assertEqual(st["entschieden"], [])
+        self.assertEqual([k["freigabe_id"] for k in st["kommentare_beachten"]], [fid])
+        # nach 5 Tagen schickt der Agent und meldet es: Kommentar abgehakt
+        d, f = mcp_server.aufrufen(c, "agent:outreach", "freigabe_erledigt_melden", {"freigabe_id": fid, "notiz": "gesendet"})
+        self.assertFalse(f, d)
+        self.assertEqual(agenten.status_fuer_agent(c, "outreach")["kommentare_beachten"], [])
+
+    def test_mail_mit_kommentar_schickt_das_os_nicht_sofort(self):
+        """Auch wenn das OS sonst selbst verschickt: mit Kommentar (z. B. „erst nächste Woche“) übernimmt der Agent."""
+        from app import agenten
+        c = self.c
+        self.postfach = PostfachMock(self, versand="os")
+        lid = lead_anlegen(c, "Cutter Süd", stage="antwort", owner="oskar", email="info@cs.de", replied_at=HEUTE)
+        eid = agenten.entwurf_anlegen(c, "agent:outreach", "mail", "Danke!", lead_id=lid, betreff="Re")
+        fid = agenten.anfragen(c, "outreach", "mail", "Antwort Cutter Süd", "Kurz.", entwurf_id=eid)["freigabe_ids"][0]
+        self.assertEqual(agenten.entscheiden(c, "oskar", fid, True, grund="Erst nächste Woche")["status"],
+                         "bitte_ausfuehren")
+        self.assertEqual(self.postfach.mails, [])
+
+    def test_nein_mit_kommentar_und_abhaken(self):
+        from app import agenten
+        c = self.c
+        fid = _agent_freigabe(c, "ops", titel="Welle 4 starten")[0]
+        agenten.entscheiden(c, "oskar", fid, False, grund="Erst in 10 Tagen wieder vorlegen")
+        st = agenten.status_fuer_agent(c, "ops")
+        eintrag = next(x for x in st["entschieden"] if x["freigabe_id"] == fid)
+        self.assertEqual(eintrag["status"], "abgelehnt")
+        self.assertEqual(eintrag["kommentar"], "Erst in 10 Tagen wieder vorlegen")
+        self.assertEqual(st["kommentare_beachten"][0]["status"], "abgelehnt")
+        with self.assertRaises(agenten.AgentError):
+            agenten.erledigt_melden(c, "outreach", fid)  # nicht seine
+        agenten.erledigt_melden(c, "ops", fid, "nach 10 Tagen neu angefragt")
+        self.assertEqual(agenten.status_fuer_agent(c, "ops")["kommentare_beachten"], [])
+        self.assertEqual(c.execute("SELECT status FROM freigaben WHERE id=?", (fid,)).fetchone()[0], "abgelehnt")
+        with self.assertRaises(agenten.AgentError):  # zweimal geht nicht, ohne Kommentar auch nicht
+            agenten.erledigt_melden(c, "ops", fid)
+        f2 = _agent_freigabe(c, "ops", titel="Welle 5 starten")[0]
+        agenten.entscheiden(c, "oskar", f2, False)
+        with self.assertRaises(agenten.AgentError):
+            agenten.erledigt_melden(c, "ops", f2)
+
+
+class FreigabeKommentarWebTest(WebBasis):
+    def tearDown(self):
+        self.c.execute("DELETE FROM freigaben WHERE art='agent'")
+        self.c.execute("DELETE FROM entscheidungen WHERE titel LIKE 'Kommentar-Test%'")
+        self.c.commit()
+
+    def test_kommentarfeld_auf_karte_fokus_und_buendel(self):
+        c = self.c
+        fid = _agent_freigabe(c, "ops", titel="Kommentar-Test eins")[0]
+        html = self.client.get("/freigaben/alle").get_data(as_text=True)
+        self.assertIn(f'id="km{fid}"', html)
+        self.assertIn("Kommentar an den Agent", html)
+        self.client.get("/freigaben/fokus?neu=1")
+        fokus = self.client.get("/freigaben/fokus").get_data(as_text=True)
+        self.assertIn('name="grund"', fokus)
+        # Option wählen mit Kommentar: ein Formular, Option kommt über den Knopf
+        r = self.post(f"/freigaben/agent/{fid}", {"option": "A", "grund": "Aber erst ab Montag"},
+                      headers={"X-Requested-With": "fetch"})
+        self.assertTrue(r.get_json()["ok"], r.get_json())
+        row = c.execute("SELECT status, grund FROM freigaben WHERE id=?", (fid,)).fetchone()
+        self.assertEqual((row["status"], row["grund"]), ("angenommen", "Aber erst ab Montag"))
+        # Bündel: Kommentar gilt für alle ausgewählten
+        ids = [_agent_freigabe(c, "ops", art="sonstiges", titel=f"Kommentar-Test {n}", optionen=None,
+                               empfehlung=None, buendel="Kommentar-Bündel")[0] for n in range(2)]
+        self.assertIn("gilt für alle ausgewählten", self.client.get("/freigaben/alle").get_data(as_text=True))
+        r = self.post("/freigaben/agent/buendel", {"ids": [str(i) for i in ids], "aktion": "freigeben",
+                                                   "grund": "Bitte erst nach dem Call"}, headers={"X-Requested-With": "fetch"})
+        self.assertTrue(r.get_json()["ok"], r.get_json())
+        self.assertEqual({x[0] for x in c.execute(f"SELECT grund FROM freigaben WHERE id IN ({ids[0]},{ids[1]})")},
+                         {"Bitte erst nach dem Call"})

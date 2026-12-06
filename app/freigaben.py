@@ -809,6 +809,17 @@ def entscheiden(c, wer, art, oid, ok, grund=""):
     if not f or f["status"] != "offen":
         raise FreigabeError("Diese Freigabe ist schon entschieden.")
     ARTEN[art]["entscheiden"](c, wer, f, ok, grund)
+    kommentar = (grund or "").strip()[:500]
+    if ok and kommentar:  # Kommentar zum Ja: festhalten und der Person melden, die angefragt hat
+        from . import aufgaben, firma
+        c.execute("UPDATE freigaben SET grund=? WHERE id=?", (kommentar, oid))
+        firma.log(c, wer, "freigabe", f["objekt_typ"], f["objekt_id"],
+                  f"Kommentar zur Freigabe ({ART_LABEL.get(art, art)}): {kommentar}", {"freigabe": oid}, commit=False)
+        c.commit()
+        von = f["angefragt_von"]
+        if von and von != wer and firma.aktive_person(c, von):
+            aufgaben.melden(c, von, f"Freigegeben mit Kommentar: {ART_LABEL.get(art, art)}",
+                            f"{firma.name_von(c, wer)}: {kommentar[:140]}", "/freigaben")
 
 
 def stoppen(c, wer, fid):

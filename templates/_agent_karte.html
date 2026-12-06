@@ -4,6 +4,11 @@
 {%- if f %}{% set d = f[8:10] ~ '.' ~ f[5:7] ~ '.' %}bis {{ d }}{% if f[11:16] and f[11:16] != '18:00' %} {{ f[11:16] }}{% endif %}{% endif -%}
 {%- endmacro %}
 
+{% macro kommentar_feld(id, fuer_alle=False) -%}
+<label class="os-field os-akarte-kommentar"><span>Kommentar an den Agent{{ ' (gilt für alle ausgewählten)' if fuer_alle }} · optional</span>
+  <textarea name="grund" rows="2" maxlength="500" id="km{{ id }}" placeholder="z. B. „Erst in 10 Tagen antworten“ oder warum nicht"></textarea></label>
+{%- endmacro %}
+
 {% macro karte(k, hier, alle=False) -%}
 <article class="os-akarte {{ k.dringlichkeit }}" id="a{{ k.id }}">
   <div class="os-akarte-kopf">
@@ -14,30 +19,21 @@
   <h3 class="os-akarte-titel">{{ k.titel }}</h3>
   <p class="os-akarte-was">{{ k.was }}</p>
 
-  {% if k.typ == 'entscheidung' %}
-  <div class="os-akarte-optionen">{% for o in k.optionen %}
-    <form method="post" action="{{ url_for('agenten.entscheiden', fid=k.id) }}" data-os-fetch="reload">
-      <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ hier }}">
-      <input type="hidden" name="aktion" value="option"><input type="hidden" name="option" value="{{ o.key }}">
-      <button class="os-akarte-option {{ 'empfohlen' if o.key == k.empfehlung }}"><b>{{ o.key }}</b><span>{{ o.text }}</span>{% if o.key == k.empfehlung %}<em>Empfohlen</em>{% endif %}</button>
-    </form>{% endfor %}
-  </div>
-  {% else %}
-  {% if k.empfehlung %}<p class="os-akarte-empf"><em>Empfehlung</em> {{ k.empfehlung }}</p>{% endif %}
-  <div class="os-btns os-akarte-knoepfe">
-    <form method="post" action="{{ url_for('agenten.entscheiden', fid=k.id) }}" data-os-fetch="reload">
-      <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ hier }}"><input type="hidden" name="aktion" value="freigeben">
-      <button class="os-btn small ink">{% if k.art == 'mail' %}Freigeben und senden{% else %}Freigeben{% endif %}</button></form>
-    {% if k.entwurf %}<button type="button" class="os-btn small quiet" data-aufklappen="d{{ k.id }}">Ändern</button>{% endif %}
-  {% endif %}
-  {% if k.typ == 'entscheidung' %}<div class="os-btns os-akarte-knoepfe">{% endif %}
-    <form method="post" action="{{ url_for('agenten.entscheiden', fid=k.id) }}" data-os-fetch="reload">
-      <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ hier }}"><input type="hidden" name="aktion" value="ablehnen">
-      <button class="os-btn small quiet">Ablehnen</button></form>
-    <form method="post" action="{{ url_for('agenten.entscheiden', fid=k.id) }}" data-os-fetch="reload">
-      <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ hier }}"><input type="hidden" name="aktion" value="spaeter">
-      <button class="os-link">Später</button></form>
-  </div>
+  <form method="post" action="{{ url_for('agenten.entscheiden', fid=k.id) }}" data-os-fetch="reload" class="os-akarte-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ hier }}">
+    {% if k.typ == 'entscheidung' %}
+    <div class="os-akarte-optionen">{% for o in k.optionen %}
+      <button class="os-akarte-option {{ 'empfohlen' if o.key == k.empfehlung }}" name="option" value="{{ o.key }}"><b>{{ o.key }}</b><span>{{ o.text }}</span>{% if o.key == k.empfehlung %}<em>Empfohlen</em>{% endif %}</button>{% endfor %}
+    </div>
+    {% elif k.empfehlung %}<p class="os-akarte-empf"><em>Empfehlung</em> {{ k.empfehlung }}</p>{% endif %}
+    {{ kommentar_feld(k.id) }}
+    <div class="os-btns os-akarte-knoepfe">
+      {% if k.typ != 'entscheidung' %}<button class="os-btn small ink" name="aktion" value="freigeben">{% if k.art == 'mail' %}Freigeben und senden{% else %}Freigeben{% endif %}</button>
+      {% if k.entwurf %}<button type="button" class="os-btn small quiet" data-aufklappen="d{{ k.id }}">Ändern</button>{% endif %}{% endif %}
+      <button class="os-btn small quiet" name="aktion" value="ablehnen">{{ 'Keine davon' if k.typ == 'entscheidung' else 'Ablehnen' }}</button>
+      <button class="os-link" name="aktion" value="spaeter">Später</button>
+    </div>
+  </form>
 
   <details class="os-akarte-details" id="d{{ k.id }}">
     <summary class="os-link">Details{% if k.entwurf %} und Entwurf{% endif %}</summary>
@@ -49,6 +45,7 @@
       {% if k.entwurf.art == 'mail' %}<label class="os-field"><span>An</span><input name="an" value="{{ k.entwurf.an or '' }}" maxlength="300"></label>
       <label class="os-field"><span>Betreff</span><input name="betreff" value="{{ k.entwurf.betreff or '' }}" maxlength="200"></label>{% endif %}
       <label class="os-field"><span>Text</span><textarea name="text" rows="9">{{ k.entwurf.text }}</textarea></label>
+      {{ kommentar_feld(k.id ~ 'e') }}
       <button class="os-btn small ink">{% if k.art == 'mail' %}So freigeben und senden{% else %}So freigeben{% endif %}</button>
       <p class="os-caption">Freigegeben wird genau diese Fassung. Der Agent sieht deine Änderung und lernt daraus.</p>
     </form>
@@ -61,11 +58,6 @@
       {% if k.vorschlag_person %}<dt>Agent schlug vor</dt><dd>{{ k.vorschlag_person }}</dd>{% endif %}
       <dt>Angefragt</dt><dd>{{ k.seit|kurzdatum }}</dd>
     </dl>
-    <form method="post" action="{{ url_for('agenten.entscheiden', fid=k.id) }}" data-os-fetch="reload" style="margin-top:16px">
-      <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ hier }}"><input type="hidden" name="aktion" value="ablehnen">
-      <label class="os-field"><span>Mit Grund ablehnen (der Agent lernt daraus)</span><input name="grund" maxlength="500" placeholder="Warum nicht?"></label>
-      <button class="os-btn small quiet">Ablehnen</button>
-    </form>
   </details>
 </article>
 {%- endmacro %}
@@ -92,6 +84,7 @@
           <a class="os-link" href="{{ url_for('freigaben.zentrale', einzeln='1', alle='1' if alle else None) }}#a{{ k.id }}">Einzeln ändern</a></details>{% endif %}
       </li>{% endfor %}
     </ul>
+    {{ kommentar_feld('b' ~ k0.id, True) }}
     <div class="os-btns os-akarte-knoepfe">
       <button class="os-btn small ink" name="aktion" value="freigeben">Ausgewählte freigeben</button>
       <button class="os-btn small quiet" name="aktion" value="ablehnen">Ablehnen</button>

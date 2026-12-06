@@ -954,6 +954,22 @@ Die Reihenfolge 2 und 3 kann getauscht werden, je nachdem, was im Alltag zuerst 
   Leads zum Anhaken, Vorauswahl per Link `?behalten=1,2,3` (z. B. von einem Agent vorbereitet), vor dem Löschen
   eine Sicherung `vor-aufraeumen-*.tar.gz` im Datenordner. Kein zweites Ja vom Gründerteam nötig.
 
+- [x] **Stufe 15b – Kommentar zu jeder Freigabe** (gebaut 06.12.2026)
+  Ziel (Oskar, 06.12.2026): Zu jeder Freigabe einen Kommentar schreiben können, beim Annehmen wie beim Ablehnen,
+  z. B. „ja, aber erst in 5 Tagen antworten“ oder „nein, in 10 Tagen nochmal vorlegen“. Der Agent bekommt das als
+  Feedback und richtet sich danach. *Umsetzung:*
+  - Agent-Karten (Liste, Fokus-Stapel, Bündel) haben ein Feld „Kommentar an den Agent · optional“. Die Karte ist
+    dafür ein einziges Formular (Optionen als Knöpfe mit `name=option`). Gespeichert in `freigaben.grund` (wie
+    bisher der Ablehnungsgrund, jetzt auch beim Ja). Beim Bündel gilt der Kommentar für alle ausgewählten.
+  - `freigaben_status` liefert `kommentar` mit Hinweis und die Liste `kommentare_beachten` (90 Tage), bis der Agent
+    ihn mit `freigabe_erledigt_melden` abhakt (`geaendert.kommentar_erledigt`; geht jetzt auch bei abgelehnten
+    Freigaben). Prompt-Regel 5 und Server-Anweisung erklären, wie Zeitangaben gemeint sind (ab `entschieden_am`).
+  - Eine Mail mit Kommentar verschickt immer der Agent („bitte ausführen“), auch bei `MAIL_VERSAND=os`.
+  - Übrige Freigaben (Termin, Angebot, Rechnung …): „Mit Kommentar“ öffnet ein Blatt; der Kommentar steht im
+    Protokoll und geht als Meldung an die Person, die angefragt hat.
+  - **Abweichung:** Status-Änderungen, Aufräumen und Entscheidungen führt das OS nach dem Ja weiter sofort aus; ein
+    Kommentar wie „erst später“ hält sie nicht auf (dann ablehnen mit Kommentar).
+
 ## 9. Was das OS ausdrücklich nicht sein soll
 
 - Kein Ersatz für Steuerberater, Anwalt oder Buchhaltung (nur sauber zuarbeiten).

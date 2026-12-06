@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_os.html" import i, toasts %}
+{% from "_agent_karte.html" import kommentar_feld %}
 {% block title %}{{ item.titel }} · Freigaben{% endblock %}
 {% block body_class %}st-fokus-body{% endblock %}
 {% block content %}
@@ -39,6 +40,7 @@
               {% if k.entwurf.betreff %}<p class="os-caption">An {{ k.entwurf.an }} · {{ k.entwurf.betreff }}</p>{% endif %}
               <p class="os-akarte-text">{{ k.entwurf.text }}</p></details>{% endif %}</li>{% endfor %}
         </ul>
+        <div class="st-kommentar">{{ kommentar_feld('b' ~ item.key, True) }}</div>
         <div class="st-knoepfe">
           <button class="st-knopf" name="aktion" value="ablehnen" data-taste="ArrowLeft"><kbd>←</kbd>Ablehnen</button>
           <button class="st-knopf haupt" name="aktion" value="freigeben" data-taste="Enter">Ausgewählte freigeben<kbd>↵</kbd></button>
@@ -48,17 +50,16 @@
       {% set k = item.karte %}
       {% if k.bezug %}<p class="os-caption st-bezug"><a href="{{ k.bezug.url }}">{{ k.bezug.name }}</a></p>{% endif %}
       {% if k.typ == 'entscheidung' %}
-        <div class="os-akarte-optionen st-optionen">{% for o in k.optionen %}
-          <form method="post" action="{{ url_for('agenten.entscheiden', fid=k.id) }}">
-            <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ hier }}">
-            <input type="hidden" name="aktion" value="option"><input type="hidden" name="option" value="{{ o.key }}">
-            <button class="os-akarte-option {{ 'empfohlen' if o.key == k.empfehlung }}" data-taste="{{ loop.index }}"><b>{{ o.key }}</b><span>{{ o.text }}</span>{% if o.key == k.empfehlung %}<em>Empfohlen</em>{% endif %}<kbd>{{ loop.index }}</kbd></button>
-          </form>{% endfor %}
-        </div>
-        {% if k.details %}<details class="os-akarte-details"><summary class="os-link">Begründung</summary><p class="os-akarte-text">{{ k.details }}</p></details>{% endif %}
-        <form method="post" action="{{ url_for('agenten.entscheiden', fid=k.id) }}" class="st-knoepfe einzeln">
-          <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ hier }}"><input type="hidden" name="aktion" value="ablehnen">
-          <button class="st-knopf" data-taste="ArrowLeft"><kbd>←</kbd>Keine davon</button>
+        <form method="post" action="{{ url_for('agenten.entscheiden', fid=k.id) }}" id="st-form">
+          <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ hier }}">
+          <div class="os-akarte-optionen st-optionen">{% for o in k.optionen %}
+            <button class="os-akarte-option {{ 'empfohlen' if o.key == k.empfehlung }}" name="option" value="{{ o.key }}" data-taste="{{ loop.index }}"><b>{{ o.key }}</b><span>{{ o.text }}</span>{% if o.key == k.empfehlung %}<em>Empfohlen</em>{% endif %}<kbd>{{ loop.index }}</kbd></button>{% endfor %}
+          </div>
+          {% if k.details %}<details class="os-akarte-details"><summary class="os-link">Begründung</summary><p class="os-akarte-text">{{ k.details }}</p></details>{% endif %}
+          <div class="st-kommentar">{{ kommentar_feld(k.id) }}</div>
+          <div class="st-knoepfe einzeln">
+            <button class="st-knopf" name="aktion" value="ablehnen" data-taste="ArrowLeft"><kbd>←</kbd>Keine davon</button>
+          </div>
         </form>
       {% else %}
         <form method="post" action="{{ url_for('agenten.entscheiden', fid=k.id) }}" id="st-form">
@@ -73,6 +74,7 @@
           {% endif %}
           {% if k.empfehlung %}<p class="os-akarte-empf"><em>Empfehlung</em> {{ k.empfehlung }}</p>{% endif %}
           {% if k.details %}<details class="os-akarte-details"><summary class="os-link">Details</summary><p class="os-akarte-text">{{ k.details }}</p></details>{% endif %}
+          <div class="st-kommentar">{{ kommentar_feld(k.id) }}</div>
           <div class="st-knoepfe">
             <button class="st-knopf" name="aktion" value="ablehnen" data-taste="ArrowLeft" formnovalidate><kbd>←</kbd>Ablehnen</button>
             <button class="st-knopf haupt" name="aktion" value="freigeben" data-taste="Enter">{{ 'Freigeben und senden' if k.art == 'mail' else 'Freigeben' }}<kbd>↵</kbd></button>
@@ -93,7 +95,8 @@
           <label class="os-field"><span>{{ f.frage or 'Warum nicht?' }}</span><textarea name="grund" rows="3" required></textarea></label>
           <button class="os-btn small quiet">{{ f.nein or 'Ablehnen' }}</button>
         </form>
-        <form method="post" action="{{ url_for('freigaben.entscheiden', art=f.art, oid=f.oid) }}" class="st-knoepfe">
+        <label class="os-field st-kommentar" id="st-ja-kommentar"><span>Kommentar zum Freigeben · optional</span><textarea name="grund" form="st-ja" rows="2" maxlength="500" placeholder="z. B. „Erst nächste Woche“"></textarea></label>
+        <form method="post" action="{{ url_for('freigaben.entscheiden', art=f.art, oid=f.oid) }}" class="st-knoepfe" id="st-ja">
           <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ hier }}"><input type="hidden" name="ok" value="1">
           {% if f.nein %}<button type="button" class="st-knopf" data-zeigen="st-nein" data-taste="ArrowLeft"><kbd>←</kbd>{{ f.nein }}</button>{% endif %}
           <button class="st-knopf haupt" data-taste="Enter">{{ f.ja }}<kbd>↵</kbd></button>

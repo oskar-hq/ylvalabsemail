@@ -1119,12 +1119,13 @@ def _ausfuehren(c, wer, fid, data_dir=None):
                 return _ausfuehrung_setzen(c, fid, "ausgefuehrt", "Schon verschickt.")
             lead = leaddb.get_lead(c, e["lead_id"])
             from . import agent
-            if agent.S("MAIL_VERSAND") != "os":  # Standard: der Agent verschickt aus seinem Postfach
-                _mail_pruefen(c, lead, e)
+            if agent.S("MAIL_VERSAND") != "os" or g.get("grund"):  # Standard: der Agent verschickt; mit Kommentar
+                _mail_pruefen(c, lead, e)                               # immer er, damit er sich danach richten kann
                 c.execute("UPDATE agent_entwuerfe SET status='freigegeben' WHERE id=?", (e["id"],))
                 c.commit()
                 return _ausfuehrung_setzen(c, fid, "bitte_ausfuehren", f"Freigegeben. Der Agent schickt die Mail an "
-                                           f"{e['an']} mit genau diesem Text und meldet es mit freigabe_erledigt_melden.")
+                                           f"{e['an']} mit genau diesem Text" + (" so, wie es im Kommentar steht"
+                                           if g.get("grund") else "") + " und meldet es mit freigabe_erledigt_melden.")
             _mail_senden(c, f["entschieden_von"], lead, e)
             c.execute("UPDATE agent_entwuerfe SET status='ausgefuehrt' WHERE id=?", (e["id"],))
             firma.log(c, f["entschieden_von"], "freigabe", "lead", lead["id"],
@@ -1163,7 +1164,8 @@ def _ausfuehren(c, wer, fid, data_dir=None):
             c.execute("UPDATE agent_entwuerfe SET status='freigegeben' WHERE id=?", (v["entwurf_id"],))
             c.commit()
         return _ausfuehrung_setzen(c, fid, "bitte_ausfuehren", "Freigegeben. Der Agent führt es mit genau diesem "
-                                   "Inhalt aus und meldet es mit freigabe_erledigt_melden.")
+                                   "Inhalt aus" + (", so wie es im Kommentar steht," if g.get("grund") else "")
+                                   + " und meldet es mit freigabe_erledigt_melden.")
     except Exception as exc:  # Postfach, Rechte, Regeln: als Fehler zurück an Person und Agent
         msg = str(exc) or exc.__class__.__name__
         firma.log(c, f["entschieden_von"], "freigabe", f["objekt_typ"], f["objekt_id"],
@@ -1208,9 +1210,22 @@ def erledigt_melden(c, agent, fid, notiz=""):
     if f["angefragt_von"] != wer_von(schluessel(agent)):
         raise AgentError("Das ist nicht deine Freigabe.")
     aus = _json(f["ausfuehrung"], {})
-    if f["status"] != "angenommen" or aus.get("status") != "bitte_ausfuehren":
-        raise AgentError("Erledigt melden geht nur bei Freigaben mit Status „bitte ausführen“.")
+    g = _json(f["geaendert"], {})
+    ausfuehren_offen = f["status"] == "angenommen" and aus.get("status") == "bitte_ausfuehren"
+    kommentar_offen = bool(f["grund"]) and f["status"] in ("angenommen", "abgelehnt") and not g.get("kommentar_erledigt")
+    if not ausfuehren_offen and not kommentar_offen:
+        raise AgentError("Erledigt melden geht nur bei Freigaben mit Status „bitte ausführen“ oder mit einem "
+                         "Kommentar, den du noch nicht umgesetzt hast.")
     v = _json(f["vorschlag"], {})
+    if kommentar_offen:
+        g["kommentar_erledigt"] = now()
+        c.execute("UPDATE freigaben SET geaendert=? WHERE id=?", (json.dumps(g, ensure_ascii=False), fid))
+    if not ausfuehren_offen:
+        c.commit()
+        firma.log(c, wer_von(schluessel(agent)), "freigabe", f["objekt_typ"], f["objekt_id"],
+                  f"Kommentar umgesetzt: {v.get('titel')}" + (f" ({notiz.strip()[:120]})" if (notiz or "").strip()
+                                                               else ""), {"freigabe": fid})
+        return
     if v.get("entwurf_id"):
         c.execute("UPDATE agent_entwuerfe SET status='ausgefuehrt' WHERE id=?", (v["entwurf_id"],))
         e = entwurf_get(c, v["entwurf_id"])
@@ -1238,6 +1253,13 @@ def _mail_vermerken(c, f, e, agent):
                      author=firma.name_von(c, person))
 
 
+KOMMENTAR_TAGE = 90
+KOMMENTAR_HINWEIS = ("Die Person hat einen Kommentar geschrieben. Richte dich genau danach: Nennt er einen Zeitpunkt "
+                     "(z. B. „erst in 5 Tagen“, gerechnet ab entschieden_am), führst du erst dann aus bzw. fragst bei "
+                     "einer Ablehnung erst dann neu an; nennt er eine Änderung, setzt du sie um. Wenn du ihn umgesetzt "
+                     "hast, meldest du es mit freigabe_erledigt_melden. Bis dahin steht er unter kommentare_beachten.")
+
+
 def status_fuer_agent(c, agent, nur_neue=True, freigabe_id=None):
     """Antworten auf die eigenen Freigaben: entschieden (mit Option, Grund, geänderter Fassung, Ergebnis), offen."""
     from . import firma, leaddb
@@ -1258,6 +1280,7 @@ def status_fuer_agent(c, agent, nur_neue=True, freigabe_id=None):
              "status": {"angenommen": "freigegeben"}.get(f["status"], f["status"]),
              "entschieden_von": firma.name_von(c, f["entschieden_von"]) if f["entschieden_von"] else None,
              "entschieden_am": f["entschieden_am"], "option": g.get("option"), "grund": f["grund"],
+             "kommentar": f["grund"],
              "ausfuehrung": aus.get("status"), "ausfuehrung_text": aus.get("text"),
              "bezug": {"lead_id": v.get("lead_id"), "projekt_id": v.get("projekt_id")}}
         if v.get("entwurf_id"):
@@ -1268,12 +1291,27 @@ def status_fuer_agent(c, agent, nur_neue=True, freigabe_id=None):
                 d["hinweis"] = "Die Person hat den Text vor der Freigabe geändert. Lern daraus für die nächsten Entwürfe."
         if f["art"] == "angebot":
             d["hinweis"] = "Angebote verschickt das OS nach der Freigabe selbst."
+        if f["grund"]:
+            d["hinweis"] = ((d.get("hinweis") or "") + " " + KOMMENTAR_HINWEIS).strip()
         out.append(d)
     if not freigabe_id and nur_neue and rows:
         leaddb.kv_set(c, f"agent_status_seit:{schluessel(agent)}", max(r["entschieden_am"] or "" for r in rows))
     offen = c.execute("SELECT id, vorschlag, pruefer, angefragt_am, spaeter_bis FROM freigaben WHERE angefragt_von=? "
                       "AND status='offen' ORDER BY id", (wer,)).fetchall()
+    kommentare = []
+    for r in c.execute("SELECT id, vorschlag, status, grund, geaendert, ausfuehrung, entschieden_am, entschieden_von "
+                       "FROM freigaben WHERE angefragt_von=? AND status IN ('angenommen','abgelehnt') AND "
+                       "IFNULL(grund,'') != '' AND IFNULL(entschieden_am,'') >= ? ORDER BY entschieden_am",
+                       (wer, (date.today() - timedelta(days=KOMMENTAR_TAGE)).isoformat())).fetchall():
+        if _json(r["geaendert"], {}).get("kommentar_erledigt"):
+            continue
+        kommentare.append({"freigabe_id": r["id"], "titel": _json(r["vorschlag"], {}).get("titel"),
+                           "status": {"angenommen": "freigegeben"}.get(r["status"], r["status"]),
+                           "kommentar": r["grund"], "entschieden_am": r["entschieden_am"],
+                           "von": firma.name_von(c, r["entschieden_von"]) if r["entschieden_von"] else None,
+                           "ausfuehrung": _json(r["ausfuehrung"], {}).get("status")})
     return {"entschieden": out,
+            "kommentare_beachten": kommentare,
             "offen": [{"freigabe_id": r["id"], "titel": _json(r["vorschlag"], {}).get("titel"),
                        "bei": firma.name_von(c, r["pruefer"]), "seit": r["angefragt_am"],
                        "spaeter_bis": r["spaeter_bis"]} for r in offen],
